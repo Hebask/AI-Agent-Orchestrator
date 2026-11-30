@@ -1,17 +1,13 @@
-def test_list_runs(client):
-    response = client.get("/runs")
+from fastapi.testclient import TestClient
+
+
+def test_list_runs(client: TestClient) -> None:
+    response = client.get("/runs/")
     assert response.status_code == 200
-
-    data = response.json()
-
-    # Your API returns {"items": [...]}
-    assert isinstance(data, dict)
-    assert "items" in data
-    assert isinstance(data["items"], list)
+    assert response.json() == {"items": []}
 
 
-def test_get_run_not_found(client):
+def test_get_run_not_found(client: TestClient) -> None:
     response = client.get("/runs/non-existent-id")
-
-    # Depending on implementation, could be 404 or 200 with empty content
-    assert response.status_code in (404, 200)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Run not found"}

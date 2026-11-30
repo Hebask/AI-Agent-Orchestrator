@@ -8,13 +8,16 @@
     "/health": {
       "get": {
         "summary": "Health",
+        "description": "Report liveness and a safe configuration snapshot without probing dependencies.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
               }
             }
           }
@@ -43,7 +46,39 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AskResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Invalid or unavailable model response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Workflow hop limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Model request timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskError"
+                }
               }
             }
           },
@@ -74,6 +109,8 @@
             "required": false,
             "schema": {
               "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
               "default": "default",
               "title": "User Id"
             }
@@ -119,7 +156,6 @@
           "files"
         ],
         "summary": "Upload Multiple",
-        "description": "Upload multiple PDFs in one request.\n\nPostman:\nBody -> form-data -> key \"files\" (type File) -> add multiple rows with same key.",
         "operationId": "upload_multiple_files_upload_multiple_post",
         "parameters": [
           {
@@ -128,6 +164,8 @@
             "required": false,
             "schema": {
               "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
               "default": "default",
               "title": "User Id"
             }
@@ -261,6 +299,19 @@
   },
   "components": {
     "schemas": {
+      "AskError": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "AskError"
+      },
       "AskRequest": {
         "properties": {
           "message": {
@@ -282,11 +333,44 @@
         ],
         "title": "AskRequest"
       },
+      "AskResponse": {
+        "properties": {
+          "reply": {
+            "type": "string",
+            "title": "Reply"
+          },
+          "agent_path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Agent Path"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reply",
+          "agent_path",
+          "confidence",
+          "run_id"
+        ],
+        "title": "AskResponse"
+      },
       "Body_upload_file_files_upload_post": {
         "properties": {
           "file": {
             "type": "string",
-            "format": "binary",
+            "contentMediaType": "application/octet-stream",
             "title": "File"
           }
         },
@@ -301,7 +385,7 @@
           "files": {
             "items": {
               "type": "string",
-              "format": "binary"
+              "contentMediaType": "application/octet-stream"
             },
             "type": "array",
             "title": "Files"
@@ -325,6 +409,45 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "default": "ok"
+          },
+          "ollama_model": {
+            "type": "string",
+            "title": "Ollama Model"
+          },
+          "storage": {
+            "type": "string",
+            "enum": [
+              "mongo",
+              "local_json",
+              "mongo_required_missing_uri"
+            ],
+            "title": "Storage"
+          },
+          "require_mongo": {
+            "type": "boolean",
+            "title": "Require Mongo"
+          },
+          "max_hops": {
+            "type": "integer",
+            "title": "Max Hops"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ollama_model",
+          "storage",
+          "require_mongo",
+          "max_hops"
+        ],
+        "title": "HealthResponse"
       },
       "UploadErrorItem": {
         "properties": {

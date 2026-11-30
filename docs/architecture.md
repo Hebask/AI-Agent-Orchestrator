@@ -1,116 +1,36 @@
-```md
-# System Architecture
+# Architecture
 
-## High-Level Overview
+The service exposes HTTP routes for chat, upload, and run inspection. The route layer validates inputs and uses the service layer for orchestration and ingestion. The service layer accesses a common persistence interface.
 
-The AI Agent Orchestrator is designed as a multi-step AI pipeline rather than a single LLM call.
-User requests are routed through specialized agents, each responsible for a specific task,
-before producing a final validated response.
+## Request routing
 
-High-level flow:
+1. The intent agent asks Ollama to classify the request and identify whether to use a tool or retrieve context.
+2. The optional retrieval step searches text from documents and earlier chat for the supplied user ID. The optional tool step chooses from the registered calculator and clock.
+3. The response builder gives Ollama the request and any available tool result or evidence. It validates the response and sends the draft to a final safety step before the HTTP response is released.
+4. The orchestrator enforces a hop limit and records the path and outcome. Malformed model output, upstream timeouts, and exhausted budgets have explicit errors.
 
-User → Orchestrator → Intent Agent → Retrieval Agent → Tool Agent → Safety Agent → Final Response
+The model chooses when to use a tool. The Python registry limits the operations it can select. The safety step is a small rule set for the demo and needs more work before exposure to untrusted users.
 
----
+## PDF ingestion
 
-## Components
+The upload route enforces file and request bounds. It saves a PDF to disk, extracts the document's text with pypdf, and stores bounded chunks through the configured repository. Raw files for successful uploads persist under `STORAGE_DIR/files/`.
 
-### 1. Orchestrator
+Ingestion can optionally store an embedding for each chunk. The current search path ranks matches by terms in the request. To introduce semantic ranking, add query embeddings and a measured comparison against the lexical baseline.
 
-The Orchestrator is the central controller responsible for:
-- Receiving user input
-- Maintaining workflow state
-- Deciding which agent to call next
-- Enforcing hop limits to prevent infinite loops
-- Recording workflow runs for observability
+## Persistence
 
----
+| Store | Contents |
+|---|---|
+| Local JSON | Files and chunks, chat messages, and runs beneath `STORAGE_DIR`. Suitable for a local demonstration. |
+| MongoDB | The same logical file, chunk, chat, and run records in collections. Raw PDF bytes still live on disk. |
 
-### 2. Intent Agent
+A run records an ID, a processing status, and step outputs. Treat it as application data. It can include user input and retrieved context. Operational logs should contain request-level metadata only.
 
-Purpose:
-- Understand what the user wants
-- Classify the request (e.g., question, command, retrieval needed, tool needed)
+## Source layout
 
-Output:
-- Structured intent classification used by the Orchestrator
-
----
-
-### 3. Retrieval Agent (RAG)
-
-Purpose:
-- Retrieve relevant information from ingested documents
-- Perform semantic search using embeddings
-- Provide context to the LLM when answering document-based questions
-
-Data source:
-- PDF files uploaded via `/files/upload`
-- Chunked and embedded into vector storage
-
----
-
-### 4. Tool Agent
-
-Purpose:
-- Execute actions (if tools are available)
-- Can be extended to integrate with external APIs, databases, or automation workflows
-
----
-
-### 5. Safety / Policy Agent
-
-Purpose:
-- Validate the final response
-- Enforce content policies
-- Ensure output conforms to expected format
-
----
-
-### 6. Final Response Builder
-
-Purpose:
-- Aggregate outputs from previous agents
-- Build the final structured response returned to the user
-
----
-
-## Storage Layer
-
-The system supports pluggable storage backends:
-
-### MongoDB Store
-- Used in production environments
-- Stores:
-  - Uploaded documents
-  - Embeddings
-  - Workflow runs
-
-### Local JSON Store
-- Used as a fallback or during development
-- Stores workflow runs and metadata locally
-
----
-
-## LLM Backend (Ollama)
-
-The system uses Ollama for local LLM inference:
-- No paid API required
-- Configurable model via environment variables
-- Supports tool calling and structured outputs
-
----
-
-## Observability
-
-Workflow runs are recorded and can be inspected via:
-
-- `GET /runs`
-- `GET /runs/{run_id}`
-
-Each run includes:
-- Agent call sequence
-- Intermediate outputs
-- Final response
-
-This enables debugging, evaluation, and grading transparency.
+- `src/app/api/` provides the HTTP routes and response models.
+- `src/app/services/` owns the orchestration, ingestion, chat, and search flows.
+- `src/app/agents/` handles workflow steps and model response validation.
+- `src/app/repositories/` implements persistence for MongoDB and JSON.
+- `src/app/core/` owns configuration and clients for Ollama and storage.
+- `src/app/tools/` defines the callable tools.
