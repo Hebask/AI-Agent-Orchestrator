@@ -1,18 +1,21 @@
 import json
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+import yaml
+from openapi_spec_validator import validate
 
-from app.main import app 
+from app.main import app
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def main() -> None:
-    out_path = ROOT / "openapi.json"
     schema = app.openapi()
-    out_path.write_text(json.dumps(schema, indent=2), encoding="utf-8")
-    print(f"✅ OpenAPI exported to: {out_path}")
+    validate(schema)
+    (ROOT / "openapi.json").write_text(json.dumps(schema, indent=2) + "\n", encoding="utf-8")
+    (ROOT / "docs/openapi.yaml").write_text(
+        yaml.safe_dump(schema, sort_keys=False, allow_unicode=True), encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":

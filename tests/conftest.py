@@ -1,83 +1,82 @@
-import os
-import shutil
-import tempfile
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Iterator
+
 import pytest
 from fastapi.testclient import TestClient
 
-# Ensure this runs BEFORE app imports
-os.environ["REQUIRE_MONGO"] = "false"
-os.environ.pop("MONGO_URI", None)
-os.environ["MAX_AGENT_HOPS"] = "3"
-os.environ["OLLAMA_MODEL"] = "test-model"
+from app.core import db
+from app.core.config import settings
+from app.core.ollama_client import OllamaClient
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _session_test_storage():
-    """
-    Create a clean temp storage directory so tests do not depend on any existing storage/*.json.
-    """
-    tmp_dir = tempfile.mkdtemp(prefix="aio_test_storage_")
-    os.environ["STORAGE_DIR"] = tmp_dir
-    yield tmp_dir
-    shutil.rmtree(tmp_dir, ignore_errors=True)
+class ScriptedModel:
+    def __init__(self) -> None:
+        self.responses: dict[str, str | Exception] = {
+            "intent": self.intent(),
+            "final": '{"reply":"Hello! (mocked)","confidence":0.9}',
+        }
+        self.prompts: dict[str, str] = {}
+
+    @staticmethod
+    def intent(*, retrieval: bool = False, tools: bool = False) -> str:
+        return json.dumps(
+            {
+                "intent": "question",
+                "needs_retrieval": retrieval,
+                "needs_tools": tools,
+                "notes": "synthetic routing fixture",
+                "confidence": 0.99,
+            }
+        )
+
+    def chat(self, messages: list[dict[str, str]]) -> str:
+        system = messages[0]["content"]
+        if system.startswith("You are an Intent Classification Agent."):
+            step = "intent"
+        elif system.startswith("You are a Tool Selection Agent."):
+            step = "tool"
+        elif system.startswith("You are the Final Response Builder."):
+            step = "final"
+        else:
+            raise AssertionError("Unexpected agent prompt")
+
+        self.prompts[step] = messages[1]["content"]
+        response = self.responses[step]
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 @pytest.fixture(autouse=True)
-def _force_test_mode(monkeypatch):
-    """
-    Force test mode:
-    - Disable MongoDB
-    - Use temp STORAGE_DIR
-    - Reset cached store between tests
-    - Mock Ollama client
-    """
-    from app.core.config import settings
-    from app.core import db
-    from app.core.ollama_client import OllamaClient
+def model(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ScriptedModel:
+    monkeypatch.setattr(settings, "require_mongo", False)
+    monkeypatch.setattr(settings, "mongo_uri", None)
+    monkeypatch.setattr(settings, "enable_embeddings", False)
+    monkeypatch.setattr(settings, "storage_dir", str(tmp_path))
+    monkeypatch.setattr(db, "_store", None)
 
-    monkeypatch.setattr(settings, "require_mongo", False, raising=False)
-    monkeypatch.setattr(settings, "mongo_uri", None, raising=False)
-    monkeypatch.setattr(settings, "storage_dir", os.environ["STORAGE_DIR"], raising=False)
+    from app.api.routes_ask import orchestrator
 
-    # ---- Mock Ollama so tests do not require a running model ----
-    def _fake_chat(self, messages, *, response_format="json", temperature=0.2, max_retries=2):
-        system = ""
-        for m in messages:
-            if m.get("role") == "system":
-                system = m.get("content", "")
-                break
+    monkeypatch.setattr(orchestrator, "max_hops", 6)
+    script = ScriptedModel()
 
-        # Intent Agent
-        if "Intent Classification Agent" in system:
-            return (
-                '{"intent":"question","use_retrieval":false,"use_tools":false,'
-                '"notes":"test stub","confidence":0.99}'
-            )
+    def fake_chat(self: OllamaClient, messages: list[dict[str, str]], **_options: object) -> str:
+        return script.chat(messages)
 
-        # Retrieval Agent (if ever called)
-        if "Retrieval Agent" in system or "retrieval" in system.lower():
-            return '{"query":"Hello","top_k":3,"notes":"test stub","confidence":0.9}'
+    def reject_embeds(self: OllamaClient, *_args: object, **_options: object) -> list[float]:
+        raise AssertionError("Embeddings must be stubbed by tests that enable them")
 
-        # Safety Agent
-        if "Safety" in system:
-            return '{"ok":true,"reason":"test stub"}'
-
-        # Final Agent (fallback)
-        return '{"reply":"Hello! (mocked)","confidence":0.9}'
-
-    monkeypatch.setattr(OllamaClient, "chat", _fake_chat, raising=True)
-
-    # Reset store between tests
-    db._store = None
-    yield
-    db._store = None
+    monkeypatch.setattr(OllamaClient, "chat", fake_chat)
+    monkeypatch.setattr(OllamaClient, "embeddings", reject_embeds)
+    return script
 
 
-@pytest.fixture(scope="session")
-def client():
-    """
-    Shared FastAPI test client for all tests.
-    """
+@pytest.fixture
+def client() -> Iterator[TestClient]:
     from app.main import app
-    with TestClient(app) as c:
-        yield c
+
+    with TestClient(app) as api:
+        yield api

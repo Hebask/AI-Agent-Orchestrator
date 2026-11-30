@@ -1,72 +1,49 @@
-# Testing Strategy
+# Testing
 
-This project includes automated test cases to validate the correctness and stability of the API endpoints.
-Tests are written using `pytest` and FastAPI’s `TestClient`.
-
-The goal of testing is to ensure:
-- Core endpoints are reachable
-- Request validation works as expected
-- Responses follow the documented API contract
-- The orchestrator pipeline runs without crashing
-
----
-
-## Test Coverage
-
-The following endpoints are covered:
-
-| Test File         | Endpoint Tested         | Purpose                              |
-|-------------------|--------------------------|--------------------------------------|
-| test_health.py    | GET /health              | Service availability and config      |
-| test_ask.py       | POST /ask                | AI orchestrator pipeline             |
-| test_files.py     | POST /files/upload       | File upload and ingestion            |
-| test_runs.py      | GET /runs, GET /runs/{id}| Workflow run tracking                |
-
----
-
-## How to Run Tests
-
-Activate your virtual environment first:
+Install the locked development dependencies and run the same quality checks as the pull request workflow.
 
 ```bash
-venv\Scripts\activate
+uv sync --locked
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
+uv build
 ```
 
-Then run:
+The tests send requests through FastAPI's `TestClient`. They use temporary JSON storage, synthetic PDF inputs, and scripted model responses. The default suite exercises routing, schema validation, upload failure handling, and run inspection without a live model. CI also connects to a disposable MongoDB instance and uploads HTML and XML coverage reports. This release measured 90% coverage with the MongoDB test enabled. Review the per-run artifact for current coverage. [CI runs](https://github.com/Hebask/AI-Agent-Orchestrator/actions/workflows/ci.yml)
+
+To include the storage integration locally, start a disposable MongoDB instance in one terminal and run the following checks in another.
 
 ```bash
-pytest -v
+docker run --rm --tmpfs /data/db:rw,size=1024m -p 127.0.0.1:27018:27017 mongo:8.0
 ```
 
-Example Output
-==================== test session starts ====================
-collected 6 items
+```bash
+TEST_MONGO_URI=mongodb://127.0.0.1:27018 uv run pytest --cov --cov-report=term-missing
+```
 
-tests/test_health.py ....        [100%]
-tests/test_ask.py ....           [100%]
-tests/test_files.py ...          [100%]
-tests/test_runs.py ..            [100%]
+The tests check how the service responds to controlled inputs. A representative local demo with Ollama checks the real model connection and gives you a run to inspect. Model quality and retrieval quality require a labeled evaluation.
 
-==================== 13 passed in 4.21s =====================
+## Container verification
 
-# Test Design Principles
+Run the same build and smoke test locally if Docker is available.
 
-Each endpoint has at least one positive test case
+```bash
+docker compose config --quiet
+docker build -t ai-agent-orchestrator:ci .
+bash scripts/check-container.sh ai-agent-orchestrator:ci
+```
 
-Invalid input scenarios are tested when applicable
+The smoke test checks that the image starts and serves the liveness endpoint. Use the [Compose demo](../README.md#run-with-docker-compose) to exercise the model and storage services together.
 
-Tests do not depend on external services (LLMs and embeddings can be mocked if required)
+## API schema
 
-Tests are deterministic and reproducible
+After changing a route or model, regenerate the schema files and review their diff.
 
-# Continuous Validation
+```bash
+uv run python scripts/export_openapi.py
+git diff -- openapi.json docs/openapi.yaml
+```
 
-## Tests should be executed:
-
-Before committing code
-
-Before pushing to GitHub
-
-Before final project submission
-
-This ensures the backend behaves consistently and matches the documented API specification.
+The pull request workflow also checks the source tree for accidentally tracked environment files, runtime data, and secrets. [GitHub Actions workflow](../.github/workflows/ci.yml)
